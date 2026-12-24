@@ -66,6 +66,15 @@ jobs:
           arduino-cli compile --fqbn esp8266:esp8266:generic:eesz=4M1M \
             --warnings default --output-dir build firmware/claudetv
 
+      # This image is what a release ships. A baked-in WiFi name, even a placeholder, overwrites the
+      # device's saved WiFi on every boot (v5.2.1 and v5.3.0 did exactly that).
+      - name: Check the image has no baked-in WiFi
+        run: |
+          grep -qE '^#define WIFI_SSID +""' firmware/claudetv/config.h
+          if grep -aq 'YOUR_WIFI' build/claudetv.ino.bin; then
+            echo "::error::the generic image contains a placeholder WiFi name"; exit 1
+          fi
+
       - name: Upload firmware image
         uses: actions/upload-artifact@v7
         with:
