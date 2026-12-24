@@ -292,6 +292,8 @@ CLAUDETV_CLAUDE_TOKENS=team1@example.com=/home/me/tokens/team1.token,ops@example
   session at `--`: the headers carry a utilization, a reset and a status for each window they
   include, and nothing that says a window does not exist, so a missing 5‑hour window looks the
   same whether the account has none or the headers left it out.
+  That verdict is remembered in `no_session.json` next to `.env`, so the week keeps showing after
+  the account's login lapses. A 5‑hour number on any later reading ends it.
 - **When it cannot read:** a network error, a 5xx, a bare 429 or a missing token file leaves the
   seat **not dead and not 0%**. It keeps showing its last complete reading, marked stale on the
   dashboards, for two probe intervals at most (10 minutes by default, so it covers one failed
