@@ -939,6 +939,50 @@ def _token_matches(seats, recs):
         if i is not None: at[name] = i; taken.add(i)
     return at, notes
 
+# Accounts the usage endpoint showed to have no 5h limit (a verified Ultra), by email. Rate-limit
+# headers cannot prove that, so once an account is read only through a setup token (its login
+# lapsed, or cswap itself holds the token) the verdict has to be remembered or its week never shows.
+NO_SESSION_PATH = os.path.join(os.path.dirname(ENV_PATH), "no_session.json")
+_no_session = None
+
+def _load_no_session():
+    global _no_session
+    if _no_session is None:
+        try:
+            with open(NO_SESSION_PATH, encoding="utf-8") as f: doc = json.load(f)
+            _no_session = {str(e).lower() for e in doc} if isinstance(doc, list) else set()
+        except Exception: _no_session = set()
+    return _no_session
+
+def _set_no_session(email, on):
+    known = _load_no_session()
+    if (email in known) == on: return
+    (known.add if on else known.discard)(email)
+    try:
+        tmp = NO_SESSION_PATH + ".tmp"
+        with open(tmp, "w", encoding="utf-8") as f: json.dump(sorted(known), f)
+        os.replace(tmp, NO_SESSION_PATH)
+    except OSError as e: print("[no-session] could not save: %s" % str(e)[:80])
+
+def remember_no_session(recs):
+    """Learn the no-5h-limit verdict from cswap's fresh readings and apply it where a reading
+    cannot carry it. A fresh reading with a 5h number ends the verdict. An email that several
+    accounts share (one address in two orgs) is skipped: the verdict could be the other one's."""
+    emails = [(r.get("email") or "").lower() for r in recs]
+    out = []
+    for rec, email in zip(recs, emails):
+        if not email or emails.count(email) > 1 or rec.get("provider", "claude") != "claude":
+            out.append(rec); continue
+        u = rec["u"]
+        if not rec["stale"] and u.get("nos"): _set_no_session(email, True)
+        elif not rec.get("held") and u["s"] >= 0: _set_no_session(email, False)
+        if email in _load_no_session():
+            rec = dict(rec, no_session=True)
+            if not rec.get("held") and u["s"] < 0 and u["w"] >= 0:
+                rec.update(u=dict(u, nos=1), stale=False)
+        out.append(rec)
+    return out
+
 def apply_token_seats(recs, now, force=False, prober=None, lister=None):
     """Overlay every configured setup-token seat onto the cswap records.
 
@@ -946,15 +990,15 @@ def apply_token_seats(recs, now, force=False, prober=None, lister=None):
     auth, because the token is the account's working credential.
     cswap's own view is kept beside it, its login verdict as `login` and its reading as `cs`,
     because the fleet verdict is cswap's alone (fleet_state): a token cannot make cswap able to
-    switch onto the account. An account cswap read as having no 5h limit keeps that reading
-    through its token (token_reading's no_session). A seat that names no cswap account is
+    switch onto the account. An account cswap read as having no 5h limit, now or before its login
+    lapsed (remember_no_session), keeps that reading through its token (token_reading's no_session). A seat that names no cswap account is
     appended as a record of its own. A record no seat names is returned as it came, so every
     account without a token reads exactly as before."""
     seats = token_seats()
     if not seats: return recs
     out = list(recs)
     at, notes = _token_matches(seats, out)
-    nos = {name for name, i in at.items() if out[i]["u"].get("nos")}
+    nos = {name for name, i in at.items() if out[i]["u"].get("nos") or out[i].get("no_session")}
     try: token_refresh(seats, now, force, prober, lister, nos)
     except Exception as e: print("[token] probe pass failed: %s" % str(e)[:80])
     for name, path in seats:
@@ -962,6 +1006,8 @@ def apply_token_seats(recs, now, force=False, prober=None, lister=None):
         i = at.get(name)
         if i is not None:
             base = out[i]
+            if base.get("no_session") and view["u"]["s"] >= 0:      # the token shows a 5h limit now
+                _set_no_session(base["email"].lower(), False)
             out[i] = dict(base, **view, login=base["auth"], nkey=base["key"] + "#token",
                           cs={"u": base["u"], "stale": base["stale"]})
         else:
@@ -2014,7 +2060,7 @@ def claude_source(now, force=False, prober=None, lister=None):
     configured, a cswap failure raises exactly as before."""
     global _cswap_last, _cswap_names
     try:
-        base, err = fetch_accounts(), ""
+        base, err = remember_no_session(fetch_accounts()), ""
         _cswap_last = base
     except Exception as e:
         if not token_seats(): raise

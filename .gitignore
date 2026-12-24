@@ -5,6 +5,7 @@ firmware/claudetv/config.h
 **/auth.json
 *.env
 **/notify_state.json
+**/no_session.json
 **/resets.log
 **/__pycache__/
 
